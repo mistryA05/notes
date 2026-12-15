@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Note App</title>
+<meta name="description" content="Note App — shared notes behind one password, synced through GitHub, on any device.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap">
+<style>
+  :root {
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    color-scheme: light;
+    --bg: #f4f6f3;
+    --surface: #ffffff;
+    --ink: #1c2420;
+    --ink-soft: #5c6862;
+    --ink-faint: #99a39d;
+    --line: #e3e8e4;
+    --accent: #0f766e;
+    --accent-ink: #0b5c56;
+    --accent-soft: #e4f3f0;
+    --danger: #b4493f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #111614;
+      --surface: #1a211e;
+      --ink: #e7ece9;
+      --ink-soft: #9fa9a3;
+      --ink-faint: #68726c;
+      --line: #273029;
+      --accent: #2fb5a7;
+      --accent-ink: #5ed2c6;
+      --accent-soft: #15302c;
+      --danger: #e0786e;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111614; --surface: #1a211e; --ink: #e7ece9; --ink-soft: #9fa9a3;
+    --ink-faint: #68726c; --line: #273029; --accent: #2fb5a7; --accent-ink: #5ed2c6;
+    --accent-soft: #15302c; --danger: #e0786e;
+  }
+  * { box-sizing: inherit; }
+  html, body { height: 100%; }
+  html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+  body {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 15.5px;
+    line-height: 1.5;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+    flex: none;
+  }
+  .brand { margin-right: auto; }
+  .brand h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+  .brand p { margin: 0; font-size: 12px; color: var(--ink-soft); }
+  .hbtn {
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 12.5px;
+    padding: 6px 10px;
+    border-radius: 9px;
+    cursor: pointer;
+    display: none;
+  }
+  .hbtn.show { display: inline-block; }
+  .hbtn:hover { border-color: var(--accent); color: var(--ink); }
+  #logout:hover { border-color: var(--danger); color: var(--danger); }
+
+  #status {
+    flex: none;
+    font-size: 13px;
+    color: var(--ink-soft);
+    background: var(--accent-soft);
+    border-bottom: 1px solid var(--line);
+    padding: 7px 14px;
+    display: none;
+  }
+  #status.show { display: block; }
+
+  /* ---- Login ---- */
+  #login { flex: 1; display: none; align-items: center; justify-content: center; padding: 24px; }
+  #login.show { display: flex; }
+  .login-card {
+    width: min(100%, 380px);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 32px 28px;
+    text-align: center;
+  }
+  .login-card .glyph { font-size: 40px; }
+  .login-card h2 { margin: 10px 0 6px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+  .login-card p { margin: 0 0 20px; font-size: 14px; color: var(--ink-soft); }
+  #password {
+    width: 100%;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--ink);
+    border-radius: 12px;
+    padding: 12px 14px;
+    font: inherit;
+    margin-bottom: 12px;
+  }
+  #password::placeholder { color: var(--ink-faint); }
+  #login-btn {
+    width: 100%;
+    border: 0;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    padding: 12px;
+    border-radius: 12px;
+    cursor: pointer;
+  }
+  #login-btn:disabled { opacity: 0.5; cursor: default; }
+  #login-error { margin-top: 12px; font-size: 13px; color: var(--danger); min-height: 1.2em; }
+
+  /* ---- Notes ---- */
+  #app { flex: 1; display: none; flex-direction: column; min-height: 0; }
+  #app.show { display: flex; }
+  #scroller { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+  #list {
+    max-width: 680px;
+    margin: 0 auto;
+    padding: 16px 14px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  #empty {
+    max-width: 680px;
+    margin: 40px auto;
+    padding: 0 24px;
+    text-align: center;
+    color: var(--ink-soft);
+    display: none;
+  }
+  #empty.show { display: block; }
+  #empty .glyph { font-size: 34px; margin-bottom: 8px; }
+  #empty h2 { font-size: 17px; font-weight: 600; color: var(--ink); margin: 0 0 4px; }
+  #empty p { margin: 0; font-size: 14px; }
+
+  .note {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 12px 14px;
+  }
+  .note-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 8px; }
+  .note-foot {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--ink-faint);
+  }
+  .note-foot .spacer { margin-left: auto; }
+  .note-foot button {
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink-soft);
+    cursor: pointer;
+    padding: 4px 6px;
+    border-radius: 7px;
+  }
+  .note-foot button:hover { color: var(--accent-ink); background: var(--accent-soft); }
+  .note-foot button.danger:hover { color: var(--danger); background: none; }
+  .note textarea {
+    width: 100%;
+    resize: vertical;
+    min-height: 70px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--ink);
+    border-radius: 10px;
+    padding: 9px 11px;
+    font: inherit;
+    margin-bottom: 8px;
+  }
+
+  #composer-wrap { flex: none; border-top: 1px solid var(--line); background: var(--bg); }
+  #composer {
+    max-width: 680px;
+    margin: 0 auto;
+    padding: 10px 14px 14px;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+  }
+  #new-note {
+    flex: 1;
+    resize: none;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: 12px;
+    padding: 10px 13px;
+    font: inherit;
+    line-height: 1.4;
+    max-height: 140px;
+    min-height: 42px;
+  }
+  #new-note::placeholder { color: var(--ink-faint); }
+  #add {
+    flex: none;
+    border: 0;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    font-size: 14.5px;
+    padding: 0 18px;
+    height: 42px;
+    border-radius: 12px;
+    cursor: pointer;
+  }
+  #add:disabled { opacity: 0.45; cursor: default; }
+
+  #password:focus-visible, #login-btn:focus-visible, #new-note:focus-visible,
+  #add:focus-visible, .hbtn:focus-visible, .note-foot button:focus-visible,
+  .note textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Note App</h1>
+      <p>Shared notes, one password, any device</p>
+    </div>
+    <button id="refresh" class="hbtn" type="button">Refresh</button>
+    <button id="logout" class="hbtn" type="button">Log out</button>
+  </header>
+
+  <div id="status"></div>
+
+  <div id="login">
+    <div class="login-card">
+      <div class="glyph">🗒️</div>
+      <h2>Note App</h2>
+      <p>Enter the shared password to open the notes. The same password works for everyone, on any device.</p>
+      <input id="password" type="password" placeholder="Shared password" autocomplete="current-password" inputmode="text">
+      <button id="login-btn" type="button">Open notes</button>
+      <div id="login-error"></div>
+    </div>
+  </div>
+
+  <div id="app">
+    <div id="scroller">
+      <div id="empty">
+        <div class="glyph">🗒️</div>
+        <h2>No notes yet</h2>
+        <p>Add the first note below — everyone with the password will see it.</p>
+      </div>
+      <div id="list"></div>
+    </div>
+    <div id="composer-wrap">
+      <div id="composer">
+        <textarea id="new-note" rows="1" maxlength="5000" placeholder="Write a note…" aria-label="Write a note"></textarea>
+        <button id="add" disabled>Add</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ====================================================================
+     SETUP (see README):
+     - OWNER: your GitHub username
+     - DATA_REPO: the PRIVATE repo that stores the notes (e.g. "notes-data")
+     - LOCKED_TOKEN: made with setup.html — your GitHub token, locked
+       (encrypted) with the simple shared password you choose (e.g. 514203).
+       People only ever type that simple password; the token stays hidden.
+     ==================================================================== */
+  var OWNER = "mistryA05";
+  var DATA_REPO = "notes-data";
+  var FILE_PATH = "notes.json";
+  var BRANCH = "main";
+  var LOCKED_TOKEN = "npkAc9J4G4+esw2Cez8OT/XX+p9yQFg6Sz5MG5NYgqNYGajlv44g1XOJM5+dnuEFHqf00XLz2snZ6j5TJV+iU1srePCkVT/0SAH7fs/37WdSNiIwgnm+T2UG6/y0MhnhAiXLF77hNUpjpYvO7BloeVQmM8dkX/MUY9UsHEU2jDIm6wXgoDIv3hI=";
+  /* ==================================================================== */
+
+  var API = "https://api.github.com/repos/" + OWNER + "/" + DATA_REPO + "/contents/" + FILE_PATH;
+
+  var loginEl = document.getElementById("login");
+  var appEl = document.getElementById("app");
+  var listEl = document.getElementById("list");
+  var emptyEl = document.getElementById("empty");
+  var statusEl = document.getElementById("status");
+  var passwordEl = document.getElementById("password");
+  var loginBtn = document.getElementById("login-btn");
+  var loginError = document.getElementById("login-error");
+  var refreshBtn = document.getElementById("refresh");
+  var logoutBtn = document.getElementById("logout");
+  var newNote = document.getElementById("new-note");
+  var addBtn = document.getElementById("add");
+
+  var token = null;
+  var notes = [];        // [{id, text, t, updated}]
+  var sha = null;        // current file sha on GitHub
+  var busy = false;
+  var pollTimer = null;
+  var editingId = null;
+
+  // ---- helpers ----
+  function setStatus(t) {
+    if (t) { statusEl.textContent = t; statusEl.classList.add("show"); }
+    else { statusEl.textContent = ""; statusEl.classList.remove("show"); }
+  }
+  function b64encode(str) {
+    var bytes = new TextEncoder().encode(str);
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  function b64decode(b64) {
+    var bin = atob(b64.replace(/\n/g, ""));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+  function b64toBytes(b64) {
+    var bin = atob(b64);
+    var a = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    return a;
+  }
+  // Unlock the GitHub token using the simple shared password.
+  // LOCKED_TOKEN = base64( salt[16] + iv[12] + AES-GCM ciphertext ),
+  // key derived with PBKDF2-SHA256 (310,000 iterations). Wrong password
+  // (or a tampered blob) simply resolves to null.
+  function unlock(password) {
+    var blob;
+    try { blob = b64toBytes(LOCKED_TOKEN); } catch (e) { return Promise.resolve(null); }
+    if (blob.length < 29 || !window.crypto || !crypto.subtle) return Promise.resolve(null);
+    var salt = blob.slice(0, 16), iv = blob.slice(16, 28), ct = blob.slice(28);
+    var enc = new TextEncoder();
+    return crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"])
+      .then(function (km) {
+        return crypto.subtle.deriveKey(
+          { name: "PBKDF2", salt: salt, iterations: 310000, hash: "SHA-256" },
+          km, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      })
+      .then(function (key) { return crypto.subtle.decrypt({ name: "AES-GCM", iv: iv }, key, ct); })
+      .then(function (buf) { return new TextDecoder().decode(buf); })
+      .catch(function () { return null; });
+  }
+  function fmtTime(t) {
+    if (!t) return "";
+    var d = new Date(t), now = new Date();
+    var hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (d.toDateString() === now.toDateString()) return "Today " + hm;
+    return d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) + " " + hm;
+  }
+  function gh(method, body) {
+    return fetch(API + (method === "GET" ? "?ref=" + BRANCH + "&_=" + Date.now() : ""), {
+      method: method,
+      headers: {
+        "Authorization": "Bearer " + token,
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28"
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+  }
+
+  // ---- data ----
+  function load() {
+    return gh("GET").then(function (res) {
+      if (res.status === 404) { notes = []; sha = null; return true; }
+      if (res.status === 401 || res.status === 403) return "badauth";
+      if (!res.ok) return false;
+      return res.json().then(function (j) {
+        sha = j.sha;
+        try {
+          var data = JSON.parse(b64decode(j.content || ""));
+          notes = Array.isArray(data.notes) ? data.notes.filter(function (n) {
+            return n && typeof n.text === "string";
+          }) : [];
+        } catch (e) { notes = []; }
+        return true;
+      });
+    });
+  }
+
+  function save(message) {
+    var body = {
+      message: message || "Update notes",
+      content: b64encode(JSON.stringify({ notes: notes }, null, 2)),
+      branch: BRANCH
+    };
+    if (sha) body.sha = sha;
+    return gh("PUT", body).then(function (res) {
+      if (res.ok) {
+        return res.json().then(function (j) {
+          sha = j.content && j.content.sha;
+          return true;
+        });
+      }
+      if (res.status === 409 || res.status === 422) return "conflict";
+      if (res.status === 401 || res.status === 403) return "badauth";
+      return false;
+    });
+  }
+
+  // Apply a change function on fresh data, retrying once if someone else saved first
+  function applyChange(change, message) {
+    if (busy) return Promise.resolve();
+    busy = true;
+    setStatus("Saving…");
+    function attempt(retry) {
+      return save(message).then(function (r) {
+        if (r === true) { setStatus(""); return; }
+        if (r === "conflict" && retry) {
+          // Someone saved before us: reload, re-apply our change, try again
+          return load().then(function () { change(); render(); return attempt(false); });
+        }
+        if (r === "badauth") { forceLogout("Access has expired — the owner needs to update the app with a new key."); return; }
+        setStatus("Could not save — check your connection and press Refresh.");
+      });
+    }
+    change();
+    render();
+    return attempt(true).finally(function () { busy = false; });
+  }
+
+  // ---- render ----
+  function render() {
+    listEl.textContent = "";
+    emptyEl.classList.toggle("show", notes.length === 0);
+    var sorted = notes.slice().sort(function (a, b) { return (b.t || 0) - (a.t || 0); });
+    sorted.forEach(function (n) {
+      var card = document.createElement("div");
+      card.className = "note";
+
+      if (editingId === n.id) {
+        var ta = document.createElement("textarea");
+        ta.value = n.text;
+        ta.maxLength = 5000;
+        card.appendChild(ta);
+        var foot = document.createElement("div");
+        foot.className = "note-foot";
+        var saveB = document.createElement("button");
+        saveB.type = "button"; saveB.textContent = "Save";
+        saveB.addEventListener("click", function () {
+          var v = ta.value.trim();
+          if (!v) return;
+          editingId = null;
+          applyChange(function () {
+            var target = notes.find(function (x) { return x.id === n.id; });
+            if (target) { target.text = v; target.updated = Date.now(); }
+          }, "Edit note");
+        });
+        var cancelB = document.createElement("button");
+        cancelB.type = "button"; cancelB.textContent = "Cancel";
+        cancelB.addEventListener("click", function () { editingId = null; render(); });
+        foot.append(saveB, cancelB);
+        card.appendChild(foot);
+        listEl.appendChild(card);
+        ta.focus();
+        return;
+      }
+
+      var p = document.createElement("p");
+      p.className = "note-text";
+      p.textContent = n.text;
+      card.appendChild(p);
+
+      var foot2 = document.createElement("div");
+      foot2.className = "note-foot";
+      var when = document.createElement("span");
+      when.textContent = fmtTime(n.updated || n.t) + (n.updated && n.updated !== n.t ? " (edited)" : "");
+      var spacer = document.createElement("span");
+      spacer.className = "spacer";
+      var editB = document.createElement("button");
+      editB.type = "button"; editB.textContent = "Edit";
+      editB.addEventListener("click", function () { editingId = n.id; render(); });
+      var delB = document.createElement("button");
+      delB.type = "button"; delB.textContent = "Delete"; delB.className = "danger";
+      delB.addEventListener("click", function () {
+        applyChange(function () {
+          notes = notes.filter(function (x) { return x.id !== n.id; });
+        }, "Delete note");
+      });
+      foot2.append(when, spacer, editB, delB);
+      card.appendChild(foot2);
+      listEl.appendChild(card);
+    });
+  }
+
+  // ---- auth / screens ----
+  function showLogin() {
+    loginEl.classList.add("show");
+    appEl.classList.remove("show");
+    refreshBtn.classList.remove("show");
+    logoutBtn.classList.remove("show");
+  }
+  function showApp() {
+    loginEl.classList.remove("show");
+    appEl.classList.add("show");
+    refreshBtn.classList.add("show");
+    logoutBtn.classList.add("show");
+    newNote.focus();
+  }
+  function forceLogout(msg) {
+    token = null;
+    try { localStorage.removeItem("notes-token"); } catch (e) {}
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    showLogin();
+    loginError.textContent = msg || "";
+    setStatus("");
+  }
+
+  function tryLogin(t, silent) {
+    token = t;
+    loginBtn.disabled = true;
+    loginError.textContent = "";
+    if (!silent) setStatus("");
+    return load().then(function (r) {
+      loginBtn.disabled = false;
+      if (r === true) {
+        try { localStorage.setItem("notes-token", t); } catch (e) {}
+        showApp();
+        render();
+        if (!pollTimer) {
+          pollTimer = setInterval(function () {
+            if (busy || editingId) return;
+            load().then(function (ok) { if (ok === true) render(); });
+          }, 60000);
+        }
+        return;
+      }
+      token = null;
+      if (r === "badauth") {
+        if (silent) { forceLogout(""); }
+        else loginError.textContent = "Wrong password — please check and try again.";
+      } else {
+        loginError.textContent = "Could not connect — check your internet and try again.";
+      }
+    });
+  }
+
+  // ---- events ----
+  loginBtn.addEventListener("click", function () {
+    var pw = passwordEl.value.trim();
+    if (!pw) { loginError.textContent = "Please enter the password."; return; }
+    loginBtn.disabled = true;
+    loginError.textContent = "";
+    unlock(pw).then(function (t) {
+      if (!t) {
+        loginBtn.disabled = false;
+        loginError.textContent = "Wrong password — please check and try again.";
+        return;
+      }
+      tryLogin(t, false);
+    });
+  });
+  passwordEl.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") loginBtn.click();
+  });
+  logoutBtn.addEventListener("click", function () { forceLogout(""); });
+  refreshBtn.addEventListener("click", function () {
+    setStatus("Refreshing…");
+    load().then(function (ok) {
+      setStatus(ok === true ? "" : "Could not refresh.");
+      if (ok === true) render();
+    });
+  });
+
+  newNote.addEventListener("input", function () {
+    addBtn.disabled = !newNote.value.trim();
+    newNote.style.height = "auto";
+    newNote.style.height = Math.min(newNote.scrollHeight, 140) + "px";
+  });
+  newNote.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); addBtn.click(); }
+  });
+  addBtn.addEventListener("click", function () {
+    var text = newNote.value.trim();
+    if (!text) return;
+    newNote.value = "";
+    newNote.style.height = "auto";
+    addBtn.disabled = true;
+    applyChange(function () {
+      notes.push({
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+        text: text,
+        t: Date.now()
+      });
+    }, "Add note");
+  });
+
+  // ---- start ----
+  if (OWNER.indexOf("PASTE_") === 0 || LOCKED_TOKEN.indexOf("PASTE_") === 0) {
+    showLogin();
+    loginBtn.disabled = true;
+    setStatus("Setup needed: fill in OWNER and LOCKED_TOKEN in index.html (see the README).");
+    return;
+  }
+  var saved = null;
+  try { saved = localStorage.getItem("notes-token"); } catch (e) {}
+  if (saved) { tryLogin(saved, true); } else { showLogin(); }
+})();
+</script>
+</body>
+</html>
