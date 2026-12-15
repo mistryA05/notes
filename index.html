@@ -299,6 +299,12 @@
      - LOCKED_TOKEN: made with setup.html — your GitHub token, locked
        (encrypted) with the simple shared password you choose (e.g. 514203).
        People only ever type that simple password; the token stays hidden.
+
+     NEW in this version: the notes themselves are also encrypted with the
+     same shared password before being saved to GitHub. notes.json only
+     ever contains scrambled text — the real notes exist only in the
+     browser of someone who typed the password. If you change the password,
+     notes saved under the old password can no longer be opened!
      ==================================================================== */
   var OWNER = "mistryA05";
   var DATA_REPO = "notes-data";
@@ -306,6 +312,8 @@
   var BRANCH = "main";
   var LOCKED_TOKEN = "npkAc9J4G4+esw2Cez8OT/XX+p9yQFg6Sz5MG5NYgqNYGajlv44g1XOJM5+dnuEFHqf00XLz2snZ6j5TJV+iU1srePCkVT/0SAH7fs/37WdSNiIwgnm+T2UG6/y0MhnhAiXLF77hNUpjpYvO7BloeVQmM8dkX/MUY9UsHEU2jDIm6wXgoDIv3hI=";
   /* ==================================================================== */
+
+  var ENC_SALT = "note-app-enc-v1"; // fixed salt so every device derives the same notes key
 
   var API = "https://api.github.com/repos/" + OWNER + "/" + DATA_REPO + "/contents/" + FILE_PATH;
 
@@ -323,11 +331,14 @@
   var addBtn = document.getElementById("add");
 
   var token = null;
+  var encKey = null;     // AES key for the notes, derived from the shared password
   var notes = [];        // [{id, text, t, updated}]
   var sha = null;        // current file sha on GitHub
   var busy = false;
   var pollTimer = null;
   var editingId = null;
+  var locked = false;    // true when notes.json is encrypted with a DIFFERENT password
+  var wasPlain = false;  // true when we just loaded an old, unencrypted notes.json
 
   // ---- helpers ----
   function setStatus(t) {
@@ -352,6 +363,16 @@
     for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
     return a;
   }
+  function bytesToB64(bytes) {
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  function cleanNotes(arr) {
+    return Array.isArray(arr) ? arr.filter(function (n) {
+      return n && typeof n.text === "string";
+    }) : [];
+  }
   // Unlock the GitHub token using the simple shared password.
   // LOCKED_TOKEN = base64( salt[16] + iv[12] + AES-GCM ciphertext ),
   // key derived with PBKDF2-SHA256 (310,000 iterations). Wrong password
@@ -371,6 +392,36 @@
       .then(function (key) { return crypto.subtle.decrypt({ name: "AES-GCM", iv: iv }, key, ct); })
       .then(function (buf) { return new TextDecoder().decode(buf); })
       .catch(function () { return null; });
+  }
+  // Derive the key that encrypts/decrypts the notes themselves, from the
+  // same shared password (fixed salt so it's identical on every device).
+  function deriveEncKey(password) {
+    var enc = new TextEncoder();
+    return crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"])
+      .then(function (km) {
+        return crypto.subtle.deriveKey(
+          { name: "PBKDF2", salt: enc.encode(ENC_SALT), iterations: 310000, hash: "SHA-256" },
+          km, { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+      });
+  }
+  // notes -> base64( iv[12] + AES-GCM ciphertext of {"notes":[...]} )
+  function encryptNotes() {
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    var data = new TextEncoder().encode(JSON.stringify({ notes: notes }));
+    return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, encKey, data).then(function (ctBuf) {
+      var ct = new Uint8Array(ctBuf);
+      var blob = new Uint8Array(iv.length + ct.length);
+      blob.set(iv, 0); blob.set(ct, iv.length);
+      return bytesToB64(blob);
+    });
+  }
+  function decryptNotes(b64) {
+    if (!encKey) return Promise.reject(new Error("no key"));
+    var blob = b64toBytes(b64);
+    if (blob.length < 13) return Promise.reject(new Error("bad blob"));
+    var iv = blob.slice(0, 12), ct = blob.slice(12);
+    return crypto.subtle.decrypt({ name: "AES-GCM", iv: iv }, encKey, ct)
+      .then(function (buf) { return JSON.parse(new TextDecoder().decode(buf)); });
   }
   function fmtTime(t) {
     if (!t) return "";
@@ -394,45 +445,65 @@
   // ---- data ----
   function load() {
     return gh("GET").then(function (res) {
-      if (res.status === 404) { notes = []; sha = null; return true; }
+      if (res.status === 404) { notes = []; sha = null; locked = false; return true; }
       if (res.status === 401 || res.status === 403) return "badauth";
       if (!res.ok) return false;
       return res.json().then(function (j) {
         sha = j.sha;
-        try {
-          var data = JSON.parse(b64decode(j.content || ""));
-          notes = Array.isArray(data.notes) ? data.notes.filter(function (n) {
-            return n && typeof n.text === "string";
-          }) : [];
-        } catch (e) { notes = []; }
+        var raw = null;
+        try { raw = JSON.parse(b64decode(j.content || "")); } catch (e) {}
+        if (raw && raw.enc === true && typeof raw.data === "string") {
+          // Encrypted notes: only readable with the right shared password.
+          wasPlain = false;
+          return decryptNotes(raw.data).then(function (data) {
+            notes = cleanNotes(data && data.notes);
+            locked = false;
+            return true;
+          }).catch(function () {
+            notes = [];
+            locked = true; // never save over notes we couldn't read
+            return "locked";
+          });
+        }
+        // Old, unencrypted format: load it, and encrypt it on the next save.
+        notes = cleanNotes(raw && raw.notes);
+        wasPlain = notes.length > 0;
+        locked = false;
         return true;
       });
     });
   }
 
   function save(message) {
-    var body = {
-      message: message || "Update notes",
-      content: b64encode(JSON.stringify({ notes: notes }, null, 2)),
-      branch: BRANCH
-    };
-    if (sha) body.sha = sha;
-    return gh("PUT", body).then(function (res) {
-      if (res.ok) {
-        return res.json().then(function (j) {
-          sha = j.content && j.content.sha;
-          return true;
-        });
-      }
-      if (res.status === 409 || res.status === 422) return "conflict";
-      if (res.status === 401 || res.status === 403) return "badauth";
-      return false;
+    if (!encKey) return Promise.resolve(false);
+    return encryptNotes().then(function (payload) {
+      var body = {
+        message: message || "Update notes",
+        content: b64encode(JSON.stringify({ enc: true, v: 1, data: payload }, null, 2)),
+        branch: BRANCH
+      };
+      if (sha) body.sha = sha;
+      return gh("PUT", body).then(function (res) {
+        if (res.ok) {
+          return res.json().then(function (j) {
+            sha = j.content && j.content.sha;
+            return true;
+          });
+        }
+        if (res.status === 409 || res.status === 422) return "conflict";
+        if (res.status === 401 || res.status === 403) return "badauth";
+        return false;
+      });
     });
   }
 
   // Apply a change function on fresh data, retrying once if someone else saved first
   function applyChange(change, message) {
     if (busy) return Promise.resolve();
+    if (locked) {
+      setStatus("These notes are locked with a different password — nothing can be saved.");
+      return Promise.resolve();
+    }
     busy = true;
     setStatus("Saving…");
     function attempt(retry) {
@@ -440,7 +511,13 @@
         if (r === true) { setStatus(""); return; }
         if (r === "conflict" && retry) {
           // Someone saved before us: reload, re-apply our change, try again
-          return load().then(function () { change(); render(); return attempt(false); });
+          return load().then(function (lr) {
+            if (lr === "locked") {
+              forceLogout("These notes were locked with a different password. Log in with the current one.");
+              return;
+            }
+            change(); render(); return attempt(false);
+          });
         }
         if (r === "badauth") { forceLogout("Access has expired — the owner needs to update the app with a new key."); return; }
         setStatus("Could not save — check your connection and press Refresh.");
@@ -531,7 +608,11 @@
   }
   function forceLogout(msg) {
     token = null;
-    try { localStorage.removeItem("notes-token"); } catch (e) {}
+    encKey = null;
+    try {
+      localStorage.removeItem("notes-token");
+      localStorage.removeItem("notes-enckey");
+    } catch (e) {}
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     showLogin();
     loginError.textContent = msg || "";
@@ -549,16 +630,26 @@
         try { localStorage.setItem("notes-token", t); } catch (e) {}
         showApp();
         render();
+        // Old unencrypted notes found: encrypt them right away, once.
+        if (wasPlain && sha) {
+          wasPlain = false;
+          applyChange(function () {}, "Encrypt notes");
+        }
         if (!pollTimer) {
           pollTimer = setInterval(function () {
             if (busy || editingId) return;
-            load().then(function (ok) { if (ok === true) render(); });
+            load().then(function (ok) {
+              if (ok === true) render();
+              else if (ok === "locked") forceLogout("These notes are now locked with a different password — log in with the current one.");
+            });
           }, 60000);
         }
         return;
       }
       token = null;
-      if (r === "badauth") {
+      if (r === "locked") {
+        forceLogout("These notes are locked with a different password. If the password was changed, notes saved under the old one can't be opened.");
+      } else if (r === "badauth") {
         if (silent) { forceLogout(""); }
         else loginError.textContent = "Wrong password — please check and try again.";
       } else {
@@ -579,7 +670,16 @@
         loginError.textContent = "Wrong password — please check and try again.";
         return;
       }
-      tryLogin(t, false);
+      return deriveEncKey(pw).then(function (k) {
+        encKey = k;
+        return crypto.subtle.exportKey("raw", k);
+      }).then(function (rawBuf) {
+        try { localStorage.setItem("notes-enckey", bytesToB64(new Uint8Array(rawBuf))); } catch (e) {}
+        return tryLogin(t, false);
+      }).catch(function () {
+        loginBtn.disabled = false;
+        loginError.textContent = "Could not set up encryption — try Chrome, Edge, or Firefox.";
+      });
     });
   });
   passwordEl.addEventListener("keydown", function (e) {
@@ -589,6 +689,10 @@
   refreshBtn.addEventListener("click", function () {
     setStatus("Refreshing…");
     load().then(function (ok) {
+      if (ok === "locked") {
+        forceLogout("These notes are now locked with a different password — log in with the current one.");
+        return;
+      }
       setStatus(ok === true ? "" : "Could not refresh.");
       if (ok === true) render();
     });
@@ -624,9 +728,23 @@
     setStatus("Setup needed: fill in OWNER and LOCKED_TOKEN in index.html (see the README).");
     return;
   }
-  var saved = null;
-  try { saved = localStorage.getItem("notes-token"); } catch (e) {}
-  if (saved) { tryLogin(saved, true); } else { showLogin(); }
+  var saved = null, savedKey = null;
+  try {
+    saved = localStorage.getItem("notes-token");
+    savedKey = localStorage.getItem("notes-enckey");
+  } catch (e) {}
+  if (saved && savedKey) {
+    crypto.subtle.importKey("raw", b64toBytes(savedKey), { name: "AES-GCM" }, true, ["encrypt", "decrypt"])
+      .then(function (k) { encKey = k; tryLogin(saved, true); })
+      .catch(function () { forceLogout(""); });
+  } else if (saved) {
+    // Logged in with the previous app version: the notes key is missing,
+    // so ask for the password once more.
+    try { localStorage.removeItem("notes-token"); } catch (e) {}
+    showLogin();
+  } else {
+    showLogin();
+  }
 })();
 </script>
 </body>
